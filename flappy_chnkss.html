@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Flappy Chnkss & Bawl</title>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    html, body { height: 100%; }
+    body { margin: 0; background: #f1f5f9; }
+    canvas { image-rendering: pixelated; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script>
+    const { useEffect, useRef, useState, useCallback } = React;
+
+    function FlappyChnkssApp() {
+      const canvasRef = useRef(null);
+      const [running, setRunning] = useState(false);
+      const [gameOver, setGameOver] = useState(false);
+      const [score, setScore] = useState(0);
+      const [showHappy, setShowHappy] = useState(false);
+      const [showIntro, setShowIntro] = useState(true);
+
+      // Game constants
+      const W = 480;
+      const H = 720;
+      const gravity = 0.35;
+      const flapStrength = -7.5;
+      const pipeGap = 170;
+      const pipeWidth = 70;
+      const pipeSpeed = 2.8;
+      const pipeSpacing = 230;
+      const groundHeight = 90;
+
+      // Mutable refs
+      const birdRef = useRef({ x: 120, y: H / 2, vy: 0, r: 16 });
+      const pipesRef = useRef([]);
+      const rafRef = useRef(0);
+
+      const resetGame = useCallback(() => {
+        birdRef.current = { x: 120, y: H / 2, vy: 0, r: 16 };
+        pipesRef.current = [];
+        setScore(0);
+        setGameOver(false);
+        setShowHappy(false);
+      }, []);
+
+      const spawnPipe = useCallback(() => {
+        const margin = 60;
+        const minY = margin + pipeGap / 2;
+        const maxY = H - groundHeight - margin - pipeGap / 2;
+        const gapCenter = Math.random() * (maxY - minY) + minY;
+        const top = gapCenter - pipeGap / 2;
+        const bottom = H - groundHeight - (gapCenter + pipeGap / 2);
+        pipesRef.current.push({ x: W + 20, top, bottom, counted: false });
+      }, []);
+
+      const draw = useCallback((ctx) => {
+        // Sky
+        ctx.fillStyle = "#e1f5fe";
+        ctx.fillRect(0, 0, W, H);
+
+        // Parallax mountains
+        ctx.fillStyle = "#cfe8ff";
+        for (let i = 0; i < 5; i++) {
+          const baseX = (i * 200 - (Date.now() / 40) % 200) % (W + 200) - 100;
+          ctx.beginPath();
+          ctx.moveTo(baseX, H - groundHeight);
+          ctx.lineTo(baseX + 120, H - groundHeight - 90);
+          ctx.lineTo(baseX + 240, H - groundHeight);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Pipes
+        ctx.fillStyle = "#6ee7b7";
+        ctx.strokeStyle = "#10b981";
+        ctx.lineWidth = 4;
+        pipesRef.current.forEach((p) => {
+          ctx.fillRect(p.x, 0, pipeWidth, p.top);
+          ctx.strokeRect(p.x, 0, pipeWidth, p.top);
+          const bottomY = H - groundHeight - p.bottom;
+          ctx.fillRect(p.x, bottomY, pipeWidth, p.bottom);
+          ctx.strokeRect(p.x, bottomY, pipeWidth, p.bottom);
+        });
+
+        // Ground
+        ctx.fillStyle = "#fcd34d";
+        ctx.fillRect(0, H - groundHeight, W, groundHeight);
+        ctx.fillStyle = "#fbbf24";
+        for (let i = 0; i < W / 20; i++) {
+          ctx.fillRect(i * 20, H - groundHeight + 70, 14, 8);
+        }
+
+        // Bird
+        const b = birdRef.current;
+        ctx.beginPath();
+        ctx.fillStyle = "#60a5fa";
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.fill();
+        // eye
+        ctx.fillStyle = "#111827";
+        ctx.beginPath();
+        ctx.arc(b.x + 5, b.y - 5, 3, 0, Math.PI * 2);
+        ctx.fill();
+        // beak
+        ctx.fillStyle = "#fb923c";
+        ctx.beginPath();
+        ctx.moveTo(b.x + b.r, b.y);
+        ctx.lineTo(b.x + b.r + 10, b.y - 4);
+        ctx.lineTo(b.x + b.r + 10, b.y + 4);
+        ctx.closePath();
+        ctx.fill();
+
+        // Score HUD
+        ctx.fillStyle = "#111827";
+        ctx.font = "bold 28px ui-sans-serif, system-ui, -apple-system";
+        ctx.fillText(`Score: ${score}`, 16, 40);
+      }, [score]);
+
+      const flap = useCallback(() => {
+        if (!running && !gameOver) {
+          setRunning(true);
+          setShowIntro(false);
+        }
+        if (gameOver) return;
+        birdRef.current.vy = flapStrength;
+      }, [running, gameOver]);
+
+      const loop = useCallback(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+
+        const b = birdRef.current;
+        b.vy += gravity;
+        b.y += b.vy;
+
+        pipesRef.current.forEach((p) => (p.x -= pipeSpeed));
+        pipesRef.current = pipesRef.current.filter((p) => p.x + pipeWidth > -10);
+        if (
+          pipesRef.current.length === 0 ||
+          pipesRef.current[pipesRef.current.length - 1].x < W - pipeSpacing
+        ) {
+          spawnPipe();
+        }
+
+        for (const p of pipesRef.current) {
+          if (!p.counted && p.x + pipeWidth < b.x - b.r) {
+            p.counted = true;
+            setScore((s) => {
+              const next = s + 1;
+              if (next > 0 && next % 3 === 0) {
+                setShowHappy(true);
+                window.clearTimeout(window._happyTimer);
+                window._happyTimer = window.setTimeout(() => setShowHappy(false), 1600);
+              }
+              return next;
+            });
+          }
+          const inX = b.x + b.r > p.x && b.x - b.r < p.x + pipeWidth;
+          const hitTop = b.y - b.r < p.top;
+          const bottomY = H - groundHeight - p.bottom;
+          const hitBottom = b.y + b.r > bottomY;
+          if (inX && (hitTop || hitBottom)) {
+            setGameOver(true);
+            setRunning(false);
+          }
+        }
+
+        if (b.y - b.r < 0) {
+          b.y = b.r;
+          b.vy = 0;
+        }
+        if (b.y + b.r > H - groundHeight) {
+          b.y = H - groundHeight - b.r;
+          setGameOver(true);
+          setRunning(false);
+        }
+
+        draw(ctx);
+
+        if (running && !gameOver) {
+          rafRef.current = requestAnimationFrame(loop);
+        }
+      }, [draw, running, gameOver]);
+
+      useEffect(() => {
+        const canvas = canvasRef.current;
+        if (canvas) {
+          canvas.width = W;
+          canvas.height = H;
+          const ctx = canvas.getContext("2d");
+          draw(ctx);
+        }
+      }, [draw]);
+
+      useEffect(() => {
+        if (running && !gameOver) {
+          rafRef.current = requestAnimationFrame(loop);
+          return () => cancelAnimationFrame(rafRef.current);
+        }
+      }, [running, gameOver, loop]);
+
+      useEffect(() => {
+        const onKey = (e) => {
+          if (e.code === "Space" || e.key === " ") {
+            e.preventDefault();
+            flap();
+          }
+          if (e.code === "Enter" && gameOver) {
+            resetGame();
+            setRunning(true);
+          }
+        };
+        const onPointer = () => flap();
+        window.addEventListener("keydown", onKey);
+        window.addEventListener("pointerdown", onPointer);
+        return () => {
+          window.removeEventListener("keydown", onKey);
+          window.removeEventListener("pointerdown", onPointer);
+        };
+      }, [flap, gameOver]);
+
+      const startGame = () => {
+        if (!running) {
+          setShowIntro(false);
+          setRunning(true);
+        }
+      };
+
+      const restart = () => {
+        resetGame();
+        setRunning(true);
+      };
+
+      return React.createElement(
+        "div",
+        { className: "min-h-screen w-full bg-slate-100 flex items-center justify-center p-4" },
+        React.createElement(
+          "div",
+          { className: "w-[480px]" },
+          React.createElement("h1", { className: "text-2xl font-bold text-slate-800 text-center mb-3" }, "Flappy Chnkss & Bawl"),
+          React.createElement(
+            "div",
+            { className: "relative rounded-2xl shadow-xl overflow-hidden ring-1 ring-slate-200" },
+            React.createElement("canvas", { ref: canvasRef, className: "block w-full h-auto bg-white" }),
+            (showIntro && !running && !gameOver) &&
+              React.createElement(
+                "div",
+                { className: "absolute inset-0 bg-black/40 backdrop-blur-sm flex flex-col items-center justify-center gap-4 text-white" },
+                React.createElement("p", { className: "text-xl font-semibold" }, "Tap / Click / Space to flap"),
+                React.createElement(
+                  "button",
+                  {
+                    onClick: startGame,
+                    className: "px-5 py-2 rounded-xl bg-white text-slate-900 font-semibold shadow hover:shadow-md active:scale-[0.98]"
+                  },
+                  "Start"
+                )
+              ),
+            showHappy &&
+              React.createElement(
+                "div",
+                { className: "absolute top-4 inset-x-0 flex justify-center" },
+                React.createElement(
+                  "div",
+                  { className: "px-4 py-2 rounded-xl bg-emerald-500 text-white text-sm font-semibold shadow" },
+                  "chnkss and bawl are happy"
+                )
+              ),
+            gameOver &&
+              React.createElement(
+                "div",
+                { className: "absolute inset-0 bg-black/50 backdrop-blur-sm flex flex-col items-center justify-center gap-3 text-white" },
+                React.createElement("div", { className: "text-2xl font-bold" }, "chnkss is angry"),
+                React.createElement("div", { className: "text-sm opacity-90" }, "Score: ", score),
+                React.createElement(
+                  "div",
+                  { className: "flex gap-3 mt-2" },
+                  React.createElement(
+                    "button",
+                    { onClick: restart, className: "px-4 py-2 rounded-xl bg-white text-slate-900 font-semibold shadow hover:shadow-md" },
+                    "Restart (Enter)"
+                  ),
+                  React.createElement(
+                    "button",
+                    {
+                      onClick: () => { resetGame(); setShowIntro(true); },
+                      className: "px-4 py-2 rounded-xl bg-amber-300 text-slate-900 font-semibold shadow hover:shadow-md"
+                    },
+                    "Menu"
+                  )
+                ),
+                React.createElement("p", { className: "text-xs mt-2 opacity-80" }, "Tip: pass pipes to score. Every 3 points = happiness!")
+              ),
+            React.createElement(
+              "div",
+              { className: "absolute top-2 left-2 right-2 flex items-center justify-between pointer-events-none" },
+              React.createElement("div", { className: "px-3 py-1 rounded-full bg-white/80 text-slate-900 text-sm font-semibold shadow" }, "Score: ", score),
+              React.createElement("div", { className: "px-3 py-1 rounded-full bg-white/70 text-slate-700 text-xs shadow" }, "Space/Click to flap")
+            )
+          ),
+          React.createElement("div", { className: "mt-3 text-center text-xs text-slate-500" }, "Every 3 pipes passed \u2192 \"chnkss and bawl are happy\"")
+        )
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(React.createElement(FlappyChnkssApp));
+  </script>
+</body>
+</html>
